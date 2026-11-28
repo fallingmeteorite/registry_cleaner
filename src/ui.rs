@@ -99,7 +99,7 @@ fn render_top(app: &mut CleanerApp, ctx: &egui::Context) {
                         .color(pal::TEXT_BRIGHT),
                 );
                 ui.add_space(6.0);
-                ui.label(RichText::new("v2026-7-12").size(11.0).color(pal::TEXT_FAINT));
+                ui.label(RichText::new("v2026-11-07").size(11.0).color(pal::TEXT_FAINT));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (bg, fg, txt) = if app.whitelist_loaded {
@@ -163,7 +163,7 @@ fn render_top(app: &mut CleanerApp, ctx: &egui::Context) {
                         RichText::new("🔍 搜索").strong().color(pal::ON_ACCENT),
                     )
                         .fill(pal::ACCENT)
-                        .min_size(egui::vec2(140.0, 32.0));
+                        .min_size(egui::vec2(120.0, 32.0));
                     if ui.add(btn).clicked() || enter {
                         app.start_search();
                     }
@@ -197,7 +197,7 @@ fn render_top(app: &mut CleanerApp, ctx: &egui::Context) {
                     if ui
                         .add(
                             egui::Button::new("☰ 全选 / 反选")
-                                .min_size(egui::vec2(140.0, 32.0))
+                                .min_size(egui::vec2(120.0, 32.0))
                         )
                         .clicked()
                     {
@@ -216,7 +216,7 @@ fn render_top(app: &mut CleanerApp, ctx: &egui::Context) {
                             .strong()
                             .color(txt_color),
                     )
-                        .min_size(egui::vec2(140.0, 32.0));
+                        .min_size(egui::vec2(120.0, 32.0));
                     if delete_count > 0 {
                         btn = btn.fill(pal::RED_BTN);
                     }
@@ -342,15 +342,24 @@ fn render_bottom(app: &CleanerApp, ctx: &egui::Context) {
                     let elapsed = app.search_elapsed.unwrap_or_default();
                     ui.label(RichText::new("●").color(pal::ACCENT));
                     ui.label(
+                        RichText::new(format!("共 {} 项", app.results.len()))
+                            .size(12.0)
+                            .color(pal::TEXT_DIM),
+                    );
+                    ui.label(
+                        RichText::new(format!("已选 {}", sel))
+                            .size(12.0)
+                            .color(pal::ACCENT)
+                            .strong(),
+                    );
+                    ui.label(
                         RichText::new(format!(
-                            "共 {} 项，已选 {} · 已处理 {} · 用时 {}",
-                            app.results.len(),
-                            sel,
+                            "· 已处理 {} · 用时 {}",
                             app.processed,
-                            fmt_elapsed(elapsed),
+                            fmt_elapsed(elapsed)
                         ))
                             .size(12.0)
-                            .color(pal::TEXT),
+                            .color(pal::TEXT_DIM),
                     );
                 }
                 AppMode::Deleting => {
@@ -406,12 +415,22 @@ fn render_central(app: &mut CleanerApp, ctx: &egui::Context) {
 
             if app.results.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    let msg = if app.mode == AppMode::Searching {
-                        "正在搜索…"
-                    } else {
-                        "输入关键字开始搜索"
-                    };
-                    ui.label(RichText::new(msg).size(15.0).color(pal::TEXT_FAINT));
+                    ui.vertical_centered(|ui| {
+                        let msg = if app.mode == AppMode::Searching {
+                            "正在搜索…"
+                        } else {
+                            "输入关键字开始搜索"
+                        };
+                        ui.label(RichText::new(msg).size(15.0).color(pal::TEXT_FAINT));
+                        if app.mode != AppMode::Searching {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new("支持搜索键名、值名、数据")
+                                    .size(12.0)
+                                    .color(pal::TEXT_FAINT),
+                            );
+                        }
+                    });
                 });
                 return;
             }
@@ -459,39 +478,7 @@ fn render_results_list(app: &mut CleanerApp, ui: &mut Ui) {
 
                 frame.show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let cb_bg = if is_forced {
-                            pal::BORDER_SEL
-                        } else if is_selected {
-                            pal::ACCENT
-                        } else {
-                            Color32::WHITE
-                        };
-                        let cb_border = if is_selected || is_forced {
-                            cb_bg
-                        } else {
-                            pal::BORDER_DIM
-                        };
-
-                        let (cb_rect, cb_resp) = ui.allocate_exact_size(
-                            egui::vec2(18.0, 18.0),
-                            egui::Sense::click(),
-                        );
-                        let painter = ui.painter();
-                        painter.rect_filled(cb_rect, Rounding::same(3.0), cb_bg);
-                        painter.rect_stroke(
-                            cb_rect,
-                            Rounding::same(3.0),
-                            Stroke::new(1.0_f32, cb_border),
-                        );
-                        if is_selected {
-                            let inner = cb_rect.shrink(4.0);
-                            let p1 = egui::pos2(inner.left(), inner.center().y);
-                            let p2 = egui::pos2(inner.center().x - 0.5, inner.bottom() - 1.0);
-                            let p3 = egui::pos2(inner.right(), inner.top() + 1.5);
-                            let check_stroke = Stroke::new(2.0_f32, Color32::WHITE);
-                            painter.line_segment([p1, p2], check_stroke);
-                            painter.line_segment([p2, p3], check_stroke);
-                        }
+                        let cb_resp = custom_checkbox(ui, is_selected, is_forced);
 
                         if cb_resp.clicked() {
                             if is_forced {
@@ -502,14 +489,6 @@ fn render_results_list(app: &mut CleanerApp, ui: &mut Ui) {
                             } else {
                                 app.selected[i] = !app.selected[i];
                             }
-                        }
-                        if cb_resp.hovered() {
-                            let icon = if is_forced {
-                                egui::CursorIcon::NotAllowed
-                            } else {
-                                egui::CursorIcon::PointingHand
-                            };
-                            ui.ctx().set_cursor_icon(icon);
                         }
                         if is_forced {
                             cb_resp.on_hover_text("随所属键一起删除，无法单独取消");
@@ -529,20 +508,15 @@ fn render_results_list(app: &mut CleanerApp, ui: &mut Ui) {
                             ui.add_space(4.0);
                         }
 
-                        let path = if let Some(v) = &r.value_name {
-                            format!("{}  →  {}", r.key_path, v)
-                        } else {
-                            r.key_path.clone()
-                        };
                         let text_color = if is_focused {
                             pal::TEXT_BRIGHT
                         } else {
                             pal::TEXT
                         };
 
-                        let path_resp = ui.add(
+                        let key_resp = ui.add(
                             egui::Label::new(
-                                RichText::new(path)
+                                RichText::new(&r.key_path)
                                     .monospace()
                                     .size(12.5)
                                     .color(text_color),
@@ -551,10 +525,28 @@ fn render_results_list(app: &mut CleanerApp, ui: &mut Ui) {
                                 .sense(egui::Sense::click()),
                         );
 
-                        if path_resp.clicked() {
+                        if let Some(v) = &r.value_name {
+                            ui.label(
+                                RichText::new("→")
+                                    .size(12.5)
+                                    .color(pal::TEXT_FAINT),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(v)
+                                        .monospace()
+                                        .size(12.5)
+                                        .color(pal::YELLOW),
+                                )
+                                    .truncate(),
+                            );
+                        }
+
+                        let row_resp = key_resp;
+                        if row_resp.clicked() {
                             app.focused = Some(i);
                         }
-                        if path_resp.double_clicked() {
+                        if row_resp.double_clicked() {
                             if is_forced {
                                 app.toast = Some((
                                     "所属键已被选中，该值会随键一起删除".to_string(),
@@ -564,13 +556,62 @@ fn render_results_list(app: &mut CleanerApp, ui: &mut Ui) {
                                 app.selected[i] = !app.selected[i];
                             }
                         }
-                        if path_resp.hovered() {
+                        if row_resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                     });
                 });
             }
         });
+}
+
+/// 手绘复选框：返回其 `Response`，调用方根据 `clicked()` 处理选中逻辑。
+fn custom_checkbox(ui: &mut Ui, checked: bool, forced: bool) -> egui::Response {
+    let (cb_rect, cb_resp) = ui.allocate_exact_size(
+        egui::vec2(18.0, 18.0),
+        egui::Sense::click(),
+    );
+
+    let cb_bg = if forced {
+        pal::BORDER_SEL
+    } else if checked {
+        pal::ACCENT
+    } else {
+        Color32::WHITE
+    };
+    let cb_border = if checked || forced {
+        cb_bg
+    } else {
+        pal::BORDER_DIM
+    };
+
+    let painter = ui.painter();
+    painter.rect_filled(cb_rect, Rounding::same(3.0), cb_bg);
+    painter.rect_stroke(
+        cb_rect,
+        Rounding::same(3.0),
+        Stroke::new(1.0_f32, cb_border),
+    );
+    if checked {
+        let inner = cb_rect.shrink(4.0);
+        let p1 = egui::pos2(inner.left(), inner.center().y);
+        let p2 = egui::pos2(inner.center().x - 0.5, inner.bottom() - 1.0);
+        let p3 = egui::pos2(inner.right(), inner.top() + 1.5);
+        let check_stroke = Stroke::new(2.0_f32, Color32::WHITE);
+        painter.line_segment([p1, p2], check_stroke);
+        painter.line_segment([p2, p3], check_stroke);
+    }
+
+    if cb_resp.hovered() {
+        let icon = if forced {
+            egui::CursorIcon::NotAllowed
+        } else {
+            egui::CursorIcon::PointingHand
+        };
+        ui.ctx().set_cursor_icon(icon);
+    }
+
+    cb_resp
 }
 
 fn render_delete_results(app: &CleanerApp, ui: &mut Ui) {
@@ -914,16 +955,12 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
             fonts
                 .font_data
                 .insert("cjk".to_owned(), egui::FontData::from_owned(data));
-            fonts
-                .families
-                .get_mut(&egui::FontFamily::Proportional)
-                .unwrap()
-                .push("cjk".to_owned());
-            fonts
-                .families
-                .get_mut(&egui::FontFamily::Monospace)
-                .unwrap()
-                .push("cjk".to_owned());
+            if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                f.push("cjk".to_owned());
+            }
+            if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                f.push("cjk".to_owned());
+            }
             break;
         }
     }
@@ -932,16 +969,12 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
         fonts
             .font_data
             .insert("sym".to_owned(), egui::FontData::from_owned(data));
-        fonts
-            .families
-            .get_mut(&egui::FontFamily::Proportional)
-            .unwrap()
-            .push("sym".to_owned());
-        fonts
-            .families
-            .get_mut(&egui::FontFamily::Monospace)
-            .unwrap()
-            .push("sym".to_owned());
+        if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            f.push("sym".to_owned());
+        }
+        if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+            f.push("sym".to_owned());
+        }
     }
 
     ctx.set_fonts(fonts);

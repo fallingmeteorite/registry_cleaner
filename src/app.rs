@@ -16,14 +16,18 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 use winapi::um::securitybaseapi::{AllocateAndInitializeSid, CheckTokenMembership, FreeSid};
 #[cfg(windows)]
+use winapi::um::shellapi::ShellExecuteW;
+#[cfg(windows)]
 use winapi::um::winnt::{
     DOMAIN_ALIAS_RID_ADMINS, PSID, SECURITY_BUILTIN_DOMAIN_RID, SID_IDENTIFIER_AUTHORITY,
 };
+#[cfg(windows)]
+use winapi::um::winuser::{MessageBoxW, MB_ICONERROR, MB_OK, SW_SHOWNORMAL};
 
 // ---------------- 权限检查 ----------------
 
 #[cfg(windows)]
-fn is_running_as_admin() -> bool {
+pub(crate) fn is_running_as_admin() -> bool {
     unsafe {
         let mut sia = SID_IDENTIFIER_AUTHORITY {
             Value: [0, 0, 0, 0, 0, 5],
@@ -53,8 +57,87 @@ fn is_running_as_admin() -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_running_as_admin() -> bool {
+pub(crate) fn is_running_as_admin() -> bool {
     false
+}
+
+/// 以管理员身份重新启动当前程序。
+///
+/// 通过 `ShellExecuteW` 的 `"runas"` 动词触发 UAC 提示。
+/// 返回 `true` 表示新进程已成功启动（或 UAC 已弹出），
+/// 调用方应随即退出当前进程；返回 `false` 表示提权失败
+/// （用户取消 UAC、UAC 不可用等）。
+#[cfg(windows)]
+pub(crate) fn relaunch_as_admin() -> bool {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    let exe_path = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+
+    let operation: Vec<u16> = OsStr::new("runas")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let file: Vec<u16> = exe_path
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+
+    result as usize > 32
+}
+
+#[cfg(not(windows))]
+pub(crate) fn relaunch_as_admin() -> bool {
+    false
+}
+
+/// 提权失败时弹出错误对话框并退出进程。
+#[cfg(windows)]
+pub(crate) fn show_elevation_failed_and_exit() -> ! {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    let text: Vec<u16> = OsStr::new(
+        "此程序需要管理员权限才能运行。\n请右键选择「以管理员身份运行」。",
+    )
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let caption: Vec<u16> = OsStr::new("权限不足")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+    std::process::exit(1);
+}
+
+#[cfg(not(windows))]
+pub(crate) fn show_elevation_failed_and_exit() -> ! {
+    eprintln!("此程序需要管理员权限才能运行。");
+    std::process::exit(1);
 }
 
 // ---------------- 后台消息 ----------------
@@ -82,11 +165,9 @@ pub(crate) enum AppMode {
 // ---------------- App 状态 ----------------
 
 pub(crate) struct CleanerApp {
-    // ---- 启动时一次性判定 ----
     pub(crate) is_admin: bool,
     pub(crate) whitelist_loaded: bool,
 
-    // ---- 搜索输入与结果 ----
     pub(crate) keyword: String,
     pub(crate) mode: AppMode,
     pub(crate) results: Vec<SearchResult>,
@@ -95,18 +176,14 @@ pub(crate) struct CleanerApp {
 
     searcher: Arc<RegistrySearcher>,
 
-    // ---- 后台通信 ----
     rx_search: Option<Receiver<SearchMsg>>,
     rx_delete: Option<Receiver<DeleteMsg>>,
 
-    // ---- 搜索进度 ----
     pub(crate) processed: usize,
     pub(crate) found: usize,
     pub(crate) search_start: Option<Instant>,
-    /// 搜索结束时冻结的耗时；`Results` / `Done` 模式展示用。
     pub(crate) search_elapsed: Option<Duration>,
 
-    // ---- 删除进度与统计 ----
     pub(crate) delete_current: usize,
     pub(crate) delete_total: usize,
     pub(crate) delete_success: usize,
@@ -115,7 +192,6 @@ pub(crate) struct CleanerApp {
     pub(crate) delete_skipped: usize,
     pub(crate) delete_results: Vec<DeleteResult>,
 
-    // ---- 弹窗类 ----
     pub(crate) show_confirm: bool,
     pub(crate) toast: Option<(String, Instant)>,
     pub(crate) info_dialog: Option<String>,
@@ -311,10 +387,8 @@ impl CleanerApp {
                         self.found = found;
                     }
                     Ok(SearchMsg::Done(results)) => {
-                        // 冻结耗时
                         self.search_elapsed = self.search_start.map(|t| t.elapsed());
 
-                        // 消费通道里排在 Done 之后、监视线程最后发出的 Progress
                         while let Ok(SearchMsg::Progress { processed, found }) =
                             rx.try_recv()
                         {
